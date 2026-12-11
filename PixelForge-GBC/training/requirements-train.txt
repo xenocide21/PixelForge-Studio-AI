@@ -1,0 +1,8 @@
+# Installed by setup_rocm.sh on top of the ROCm build of PyTorch (never from PyPI's CUDA torch).
+# Tested in a CPU dry run with transformers 5.27.1, peft 0.22.0, accelerate 1.16.0.
+transformers>=5.2,<6      # Qwen3.5 (Qwen3_5ForCausalLM) landed in the 5.x series
+peft>=0.18
+accelerate>=1.10
+safetensors
+tokenizers
+sentencepiece
