@@ -23,7 +23,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from harness import knowledge  # noqa: E402
+from harness.autofix import fix_files  # noqa: E402
 from harness.evaluate import Task, evaluate_files, load_tasks, read_solution_dir  # noqa: E402
+
+TEMPLATES = ROOT / "templates"
 
 SYSTEM_PROMPT = """You are an expert Game Boy Color developer. You write code for GBDK-2020 (C) \
 and RGBDS (SM83 assembly) that runs correctly on real CGB hardware, not only in emulators.
@@ -69,11 +73,17 @@ def chat(base_url: str, model: str, messages: list[dict], temperature: float, ma
     return data
 
 
-def task_prompt(task: Task, context: str) -> str:
+def task_prompt(task: Task, context: str, args=None) -> str:
     parts = []
     if context:
         parts.append("Reference notes:\n" + context.strip())
+    if args is not None and args.retrieve:
+        parts.append("Reference from the installed toolchain:\n" + knowledge.context_for(task.prompt, task.language, args.retrieve))
     parts.append(task.prompt)
+    if args is not None and args.template:
+        ext = "c" if task.language == "c" else "asm"
+        tpl = (TEMPLATES / ext / f"main.{ext}").read_text(encoding="utf-8")
+        parts.append(f"Start from this template, which already builds. Keep its includes and structure:\n```{ext}\n{tpl}```")
     for name, body in task.starter.items():
         parts.append(f"Existing file {name}:\n```\n{body}\n```")
     parts.append("Files to write: " + ", ".join(task.files))
@@ -95,7 +105,7 @@ def failure_class(passed: bool, missing: list[str], result, finish_reason: str |
 
 
 def run_task(task: Task, args, model: str, context: str) -> dict:
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task_prompt(task, context)}]
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task_prompt(task, context, args)}]
     attempts = []
     for attempt in range(1, args.attempts + 1):
         if args.mock:
@@ -113,12 +123,19 @@ def run_task(task: Task, args, model: str, context: str) -> dict:
             usage, secs = data.get("usage", {}), data["_seconds"]
             files = extract_files(reply, task.files)
         missing = [f for f in task.files if f not in files]
+        fixes: list[str] = []
+        if args.autofix and not missing:
+            files, fixes = fix_files(files)
         if missing:
             feedback = f"Your answer did not contain these files in the required format: {', '.join(missing)}."
             result = None
         else:
             result = evaluate_files(task, files)
             feedback = result.feedback()
+            if args.hints and not result.built:
+                hints = knowledge.repair_hints(result.build_log, task.language, files)
+                if hints:
+                    feedback += "\n\nHints:\n" + hints
         passed = bool(result and result.passed)
         attempts.append({
             "attempt": attempt, "passed": passed,
@@ -126,7 +143,7 @@ def run_task(task: Task, args, model: str, context: str) -> dict:
             "built": bool(result and result.built), "seconds": round(secs, 2),
             "completion_tokens": usage.get("completion_tokens"),
             "tok_per_s": round(usage["completion_tokens"] / secs, 1) if usage.get("completion_tokens") and secs else None,
-            "finish_reason": finish,
+            "finish_reason": finish, "autofixes": fixes,
             "failure_class": failure_class(passed, missing, result, finish, usage.get("completion_tokens"), args.max_tokens),
             "feedback": feedback, "reply": reply if args.save_replies else None,
         })
@@ -158,6 +175,7 @@ def summarize(model: str, rows: list[dict], settings: dict | None = None) -> str
               f"- Passed on first try (pass@1): {sum(r['pass_first'] for r in rows)}/{n}",
               f"- Passed within repair budget: {sum(r['pass_any'] for r in rows)}/{n}",
               f"- Median generation speed: {sorted(tps)[len(tps) // 2] if tps else 'n/a'} tok/s",
+              f"- Attempts changed by autofix: {sum(1 for r in rows for a in r['attempts'] if a.get('autofixes'))}",
               "- Failed attempts by class: " + (", ".join(f"{k} {v}" for k, v in sorted(classes.items())) or "none"), "",
               "| Task | Category | Lang | First try | Within budget | Attempts |", "| --- | --- | --- | --- | --- | --- |"]
     for r in rows:
@@ -196,9 +214,18 @@ def main(argv=None) -> int:
     ap.add_argument("--resume", action="store_true",
                     help="keep rows already in results.jsonl, run only the missing tasks, then rebuild summary.md")
     ap.add_argument("--reasoning-effort", help='sent as reasoning_effort; "none" turns Qwen3.5 thinking off in LM Studio')
+    ap.add_argument("--template", action="store_true", help="give the model a starter template that builds")
+    ap.add_argument("--retrieve", type=int, default=0, metavar="K",
+                    help="add K relevant declarations retrieved from the installed GBDK headers / hardware.inc")
+    ap.add_argument("--hints", action="store_true", help="add repair hints with real names after a failed build")
+    ap.add_argument("--autofix", action="store_true", help="correct known header and type slips before building")
+    ap.add_argument("--stage1", action="store_true", help="shorthand for --template --retrieve 30 --hints --autofix")
     ap.add_argument("--mock", action="store_true", help="answer with reference solutions to test the pipeline")
     args = ap.parse_args(argv)
 
+    if args.stage1:
+        args.template, args.hints, args.autofix = True, True, True
+        args.retrieve = args.retrieve or 30
     models = ["mock-reference"] if args.mock else args.model
     if not models:
         ap.error("give --model or --mock")
@@ -207,6 +234,11 @@ def main(argv=None) -> int:
     tag = "rag" if context else "plain"
     if args.reasoning_effort:
         tag += f"_reason-{args.reasoning_effort}"
+    if args.stage1:
+        tag += "_stage1"
+    else:
+        tag += "".join(s for s, on in (("_tpl", args.template), (f"_ret{args.retrieve}", args.retrieve),
+                                        ("_hints", args.hints), ("_fix", args.autofix)) if on)
     for model in models:
         out = args.out / f"{model.replace('/', '_')}__{tag}"
         out.mkdir(parents=True, exist_ok=True)
@@ -230,7 +262,8 @@ def main(argv=None) -> int:
         settings = {"Context length (as loaded)": args.context_length or "not given",
                     "Max tokens per reply": args.max_tokens,
                     "Reasoning effort": args.reasoning_effort or "model default",
-                    "Attempts": args.attempts, "Temperature": args.temperature}
+                    "Attempts": args.attempts, "Temperature": args.temperature,
+                    "Template / retrieve / hints / autofix": f"{args.template} / {args.retrieve} / {args.hints} / {args.autofix}"}
         summary = summarize(f"{model} ({tag})", rows, settings)
         (out / "summary.md").write_text(summary, encoding="utf-8")
         print("\n" + summary)
