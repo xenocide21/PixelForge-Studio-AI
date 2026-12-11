@@ -3,8 +3,8 @@
 A local, specialized AI for Game Boy Color homebrew development. The architecture is in
 [PixelForge GBC: System Architecture v0.1](https://claude.ai/artifact/AxpYVFzUYuBiNNu5xDnRJQ).
 
-This folder currently holds **Stage 0**: the evaluation harness and the model bake-off.
-Nothing gets trained until these numbers exist.
+This folder holds the evaluation harness and model bake-off (Stage 0), the Stage 1 aids, and
+the training scripts for the fine-tune (`training/`, see [training/README.md](training/README.md)).
 
 ## Layout
 
@@ -17,6 +17,7 @@ Nothing gets trained until these numbers exist.
 | `tasks/<id>/reference/` | A known-good solution that must pass every check |
 | `bakeoff/run_bakeoff.py` | Asks models in LM Studio to solve every task, with a repair loop |
 | `bakeoff/reference_card.md` | Compact GBC and GBDK notes used as a stand-in for retrieval |
+| `training/` | Task generator, verified distillation, QLoRA training on the RX 6950 XT (ROCm), GGUF export |
 
 ## Setup
 

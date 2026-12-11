@@ -7,3 +7,10 @@ harness/tools.json
 
 # Held-out eval tasks stay private (see README)
 heldout/
+
+# Training box: venv, downloaded tools, data, checkpoints and GGUFs stay local
+training/.venv/
+training/.tools/
+training/work/
+training/env.sh
+training/.torch-pins.txt
