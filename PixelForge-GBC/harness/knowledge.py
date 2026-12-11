@@ -133,6 +133,10 @@ def context_for(query: str, language: str, k: int = 30) -> str:
         head = ["GBDK-2020 headers that exist: " + ", ".join(f"<{h}>" for h in REAL_C_INCLUDES) + ".",
                 "Fixed-width types come from <stdint.h> (uint8_t, int16_t, ...); GBDK has no u8 or s8.",
                 "Relevant declarations from the installed headers:"]
+    if language != "asm":
+        regs = [e.name for e in index() if e.name.endswith("_REG")]
+        if regs:
+            head.append("Hardware registers are uint8_t variables with a _REG suffix: " + ", ".join(regs) + ".")
     by_header: dict[str, list[str]] = {}
     for e in hits:
         by_header.setdefault(e.header, []).append(e.render())
@@ -153,15 +157,34 @@ def repair_hints(build_log: str, language: str, sources: dict[str, str] | None =
     idents = set(re.findall(r"function '(\w+)' implicit declaration", build_log))
     idents |= set(re.findall(r"[Uu]ndefined identifier '(\w+)'", build_log))
     idents |= {n.lstrip("_") for n in re.findall(r"Undefined Global '(\w+)'", build_log)}
+    lines = code.splitlines()
+    by_name = {e.name: e for e in index()}
     for ident in sorted(idents):
+        if f"{ident}_REG" in by_name:
+            hints.append(f"`{ident}` is not defined in C. GBDK names this register `{ident}_REG` (from <gb/hardware.h>).")
+            continue
         close = difflib.get_close_matches(ident, names, n=3, cutoff=0.6)
         if close and ident not in close:
             hints.append(f"`{ident}` does not exist. Closest real names: " + ", ".join(close) + ".")
         elif not close:
             hints.append(f"`{ident}` does not exist in GBDK-2020 or your code; define it or use a real API.")
+    for lineno in sorted({int(n) for n in re.findall(r":(\d+): error 10[12]: too (?:many|few) parameters", build_log)}):
+        src = lines[lineno - 1] if 0 < lineno <= len(lines) else ""
+        for call in dict.fromkeys(re.findall(r"\b(\w+)\s*\(", src)):
+            e = by_name.get(call)
+            if e and e.kind == "function":
+                hints.append(f"Line {lineno}: wrong number of arguments. The real signature is `{e.signature}`")
+            elif call not in ("if", "while", "for", "switch", "sizeof") and not e:
+                close = difflib.get_close_matches(call, [n for n, x in by_name.items() if x.kind == "function"], n=2, cutoff=0.5)
+                hints.append(f"Line {lineno}: `{call}` is not a GBDK function." + (f" Did you mean {', '.join(close)}?" if close else ""))
     if language == "asm":
-        if re.search(r"Undefined macro `ORG`|\bORG\b", build_log):
+        if re.search(r"Undefined macro `(?:ORG|org)`|\b[Oo][Rr][Gg]\b", build_log):
             hints.append("RGBDS has no ORG: place code in `SECTION \"Name\", ROM0[$addr]` blocks.")
+        if re.search(r"Constant must not be negative", build_log):
+            hints.append("The header padding went negative: code placed before $150 overlaps the header. Put only "
+                         "`nop` and `jp Main` at $100, then `ds $150 - @, 0`, and code in a separate SECTION.")
+        if re.search(r"unexpected (hl|de|bc|\()", build_log, re.I):
+            hints.append("RGBDS uses square brackets for memory: `ld a, [hl+]`, `ld [de], a`, `ldh a, [rLY]`.")
         if "Invalid character '#'" in build_log:
             hints.append("RGBDS immediates have no #: write `ld a, $80`.")
     return "\n".join(dict.fromkeys(hints))

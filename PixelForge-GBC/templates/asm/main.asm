@@ -25,5 +25,17 @@ Main:
     nop
     jr .loop
 
+; Copy BC bytes from [HL] to [DE]. Only call it with the LCD off or during V-blank
+; when the destination is VRAM.
+Memcopy::
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    dec bc
+    ld a, b
+    or c
+    jr nz, Memcopy
+    ret
+
 SECTION "Variables", WRAM0
 ; Export variables with a double colon, for example:  wCounter:: db
