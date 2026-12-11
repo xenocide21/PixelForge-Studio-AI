@@ -58,6 +58,16 @@ try, pass@1, pass within 3 attempts, median tokens per second).
 
 On a 12 to 16 GB GPU add Qwen3.5-9B at Q5_K_M and Gemma 4 12B at Q4_K_M.
 
+## Public dev tasks and private held-out tasks
+
+`tasks/` is the public **dev set**: use it to build and debug the harness and prompts. Because
+this repo is public, anything in it may end up in future models' training data, so a score on
+`tasks/` can be inflated by memorization.
+
+Real scores come from a **held-out set** kept outside the repo, in `heldout/` (git-ignored) or a
+private repo, with the same format. Point any command at it with `--tasks heldout`. Never
+train on held-out tasks or paste them into prompts while developing.
+
 ## Task format
 
 ```toml
