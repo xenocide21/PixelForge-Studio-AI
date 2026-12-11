@@ -6,6 +6,9 @@ build log or failed checks. Results go to <out>/<model>/results.jsonl and a summ
     python -m bakeoff.run_bakeoff --model qwen3.5-9b --tasks tasks
     python -m bakeoff.run_bakeoff --model qwen3.5-9b qwen3.5-4b --context bakeoff/reference_card.md
     python -m bakeoff.run_bakeoff --mock --tasks tasks        # pipeline self-test, no model needed
+
+Settings used for the 2026-12-11 baseline: load at 16K context, --max-tokens 4000,
+--reasoning-effort none for "thinking off", --resume to survive interruptions.
 """
 from __future__ import annotations
 
@@ -15,7 +18,6 @@ import re
 import sys
 import time
 import urllib.request
-from dataclasses import asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +37,7 @@ Do not omit code or use placeholders."""
 FILE_LINE = re.compile(r"(?:^|\n)\s*(?:#+\s*)?(?:\*\*)?(?:File|FILE|file)\s*:\s*`?([\w./-]+)`?(?:\*\*)?\s*\n+```[^\n]*\n(.*?)```", re.S)
 FENCE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
 THINK = re.compile(r"<think>.*?</think>", re.S)
+HARNESS_ERRORS = ("WinError", "is not recognized", "Permission denied", "TimeoutExpired", "Traceback")
 
 
 def extract_files(text: str, wanted: list[str]) -> dict[str, str]:
@@ -51,10 +54,13 @@ def extract_files(text: str, wanted: list[str]) -> dict[str, str]:
     return {k: v for k, v in files.items() if k in wanted}
 
 
-def chat(base_url: str, model: str, messages: list[dict], temperature: float, max_tokens: int, timeout: int) -> dict:
-    payload = json.dumps({"model": model, "messages": messages, "temperature": temperature,
-                          "max_tokens": max_tokens, "stream": False}).encode()
-    req = urllib.request.Request(f"{base_url.rstrip('/')}/chat/completions", data=payload,
+def chat(base_url: str, model: str, messages: list[dict], temperature: float, max_tokens: int, timeout: int,
+         reasoning_effort: str | None = None) -> dict:
+    body = {"model": model, "messages": messages, "temperature": temperature,
+            "max_tokens": max_tokens, "stream": False}
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
+    req = urllib.request.Request(f"{base_url.rstrip('/')}/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     t0 = time.time()
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -68,11 +74,24 @@ def task_prompt(task: Task, context: str) -> str:
     if context:
         parts.append("Reference notes:\n" + context.strip())
     parts.append(task.prompt)
-    if task.starter:
-        for name, body in task.starter.items():
-            parts.append(f"Existing file {name}:\n```\n{body}\n```")
+    for name, body in task.starter.items():
+        parts.append(f"Existing file {name}:\n```\n{body}\n```")
     parts.append("Files to write: " + ", ".join(task.files))
     return "\n\n".join(parts)
+
+
+def failure_class(passed: bool, missing: list[str], result, finish_reason: str | None,
+                  completion_tokens: int | None, max_tokens: int) -> str | None:
+    """format, build, checks, truncated or harness; None when the attempt passed."""
+    if passed:
+        return None
+    if finish_reason == "length" or (completion_tokens or 0) >= max_tokens - 20:
+        return "truncated"
+    if missing:
+        return "format"
+    if not result.built:
+        return "harness" if any(k in result.feedback() for k in HARNESS_ERRORS) else "build"
+    return "checks"
 
 
 def run_task(task: Task, args, model: str, context: str) -> dict:
@@ -80,15 +99,17 @@ def run_task(task: Task, args, model: str, context: str) -> dict:
     attempts = []
     for attempt in range(1, args.attempts + 1):
         if args.mock:
-            reply, usage, secs = "", {}, 0.0
+            reply, usage, secs, finish = "", {}, 0.0, None
             files = read_solution_dir(task.reference_dir)
         else:
             try:
-                data = chat(args.base_url, model, messages, args.temperature, args.max_tokens, args.timeout)
+                data = chat(args.base_url, model, messages, args.temperature, args.max_tokens, args.timeout,
+                            args.reasoning_effort)
             except Exception as e:
-                attempts.append({"attempt": attempt, "error": f"request failed: {e}"})
+                attempts.append({"attempt": attempt, "error": f"request failed: {e}", "failure_class": "harness"})
                 break
             reply = data["choices"][0]["message"].get("content") or ""
+            finish = data["choices"][0].get("finish_reason")
             usage, secs = data.get("usage", {}), data["_seconds"]
             files = extract_files(reply, task.files)
         missing = [f for f in task.files if f not in files]
@@ -98,15 +119,18 @@ def run_task(task: Task, args, model: str, context: str) -> dict:
         else:
             result = evaluate_files(task, files)
             feedback = result.feedback()
+        passed = bool(result and result.passed)
         attempts.append({
-            "attempt": attempt, "passed": bool(result and result.passed),
+            "attempt": attempt, "passed": passed,
             "checks": f"{result.checks_passed}/{result.checks_total}" if result else "0/0",
             "built": bool(result and result.built), "seconds": round(secs, 2),
             "completion_tokens": usage.get("completion_tokens"),
             "tok_per_s": round(usage["completion_tokens"] / secs, 1) if usage.get("completion_tokens") and secs else None,
+            "finish_reason": finish,
+            "failure_class": failure_class(passed, missing, result, finish, usage.get("completion_tokens"), args.max_tokens),
             "feedback": feedback, "reply": reply if args.save_replies else None,
         })
-        if result and result.passed:
+        if passed:
             break
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": "The harness reported:\n" + feedback +
@@ -119,20 +143,39 @@ def run_task(task: Task, args, model: str, context: str) -> dict:
     }
 
 
-def summarize(model: str, rows: list[dict]) -> str:
+def summarize(model: str, rows: list[dict], settings: dict | None = None) -> str:
     n = len(rows)
     tps = [a["tok_per_s"] for r in rows for a in r["attempts"] if a.get("tok_per_s")]
-    lines = [f"## {model}", "",
-             f"- Tasks: {n}",
-             f"- Built on first try: {sum(r['built_first'] for r in rows)}/{n}",
-             f"- Passed on first try (pass@1): {sum(r['pass_first'] for r in rows)}/{n}",
-             f"- Passed within repair budget: {sum(r['pass_any'] for r in rows)}/{n}",
-             f"- Median generation speed: {sorted(tps)[len(tps) // 2] if tps else 'n/a'} tok/s", "",
-             "| Task | Category | Lang | First try | Within budget | Attempts |", "| --- | --- | --- | --- | --- | --- |"]
+    classes: dict[str, int] = {}
+    for r in rows:
+        for a in r["attempts"]:
+            if a.get("failure_class"):
+                classes[a["failure_class"]] = classes.get(a["failure_class"], 0) + 1
+    lines = [f"## {model}", ""]
+    lines += [f"- {k}: {v}" for k, v in (settings or {}).items()]
+    lines += [f"- Tasks: {n}",
+              f"- Built on first try: {sum(r['built_first'] for r in rows)}/{n}",
+              f"- Passed on first try (pass@1): {sum(r['pass_first'] for r in rows)}/{n}",
+              f"- Passed within repair budget: {sum(r['pass_any'] for r in rows)}/{n}",
+              f"- Median generation speed: {sorted(tps)[len(tps) // 2] if tps else 'n/a'} tok/s",
+              "- Failed attempts by class: " + (", ".join(f"{k} {v}" for k, v in sorted(classes.items())) or "none"), "",
+              "| Task | Category | Lang | First try | Within budget | Attempts |", "| --- | --- | --- | --- | --- | --- |"]
     for r in rows:
         lines.append(f"| {r['task']} | {r['category']} | {r['language']} | {'pass' if r['pass_first'] else 'fail'} "
                      f"| {'pass' if r['pass_any'] else 'fail'} | {r['attempts_used']} |")
     return "\n".join(lines) + "\n"
+
+
+def load_existing(results_path: Path) -> list[dict]:
+    """Keep complete rows from an interrupted run; drop a truncated last line."""
+    rows = []
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            break
+    results_path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return rows
 
 
 def main(argv=None) -> int:
@@ -144,33 +187,52 @@ def main(argv=None) -> int:
     ap.add_argument("--attempts", type=int, default=3, help="first try plus repairs")
     ap.add_argument("--context", type=Path, help="reference notes prepended to each task (a stand-in for RAG)")
     ap.add_argument("--temperature", type=float, default=0.2)
-    ap.add_argument("--max-tokens", type=int, default=6000)
+    ap.add_argument("--max-tokens", type=int, default=4000)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--out", type=Path, default=ROOT / "results")
     ap.add_argument("--save-replies", action="store_true")
+    ap.add_argument("--context-length", type=int,
+                    help="context length the model was loaded with in LM Studio; recorded in summary.md only")
+    ap.add_argument("--resume", action="store_true",
+                    help="keep rows already in results.jsonl, run only the missing tasks, then rebuild summary.md")
+    ap.add_argument("--reasoning-effort", help='sent as reasoning_effort; "none" turns Qwen3.5 thinking off in LM Studio')
     ap.add_argument("--mock", action="store_true", help="answer with reference solutions to test the pipeline")
     args = ap.parse_args(argv)
 
     models = ["mock-reference"] if args.mock else args.model
     if not models:
         ap.error("give --model or --mock")
-    context = args.context.read_text() if args.context else ""
+    context = args.context.read_text(encoding="utf-8") if args.context else ""
     tasks = load_tasks(args.tasks, args.only)
     tag = "rag" if context else "plain"
+    if args.reasoning_effort:
+        tag += f"_reason-{args.reasoning_effort}"
     for model in models:
         out = args.out / f"{model.replace('/', '_')}__{tag}"
         out.mkdir(parents=True, exist_ok=True)
-        rows = []
-        with (out / "results.jsonl").open("w") as f:
+        results_path = out / "results.jsonl"
+        rows = load_existing(results_path) if args.resume and results_path.exists() else []
+        done = {r["task"] for r in rows}
+        if done:
+            print(f"{model}: resuming, {len(done)} task(s) already recorded", flush=True)
+        with results_path.open("a" if args.resume else "w", encoding="utf-8") as f:
             for t in tasks:
+                if t.id in done:
+                    continue
                 row = run_task(t, args, model, context)
                 rows.append(row)
                 f.write(json.dumps(row) + "\n")
                 f.flush()
                 print(f"{model:<24} {t.id:<24} first={'pass' if row['pass_first'] else 'fail'} "
                       f"budget={'pass' if row['pass_any'] else 'fail'} attempts={row['attempts_used']}", flush=True)
-        summary = summarize(f"{model} ({tag})", rows)
-        (out / "summary.md").write_text(summary)
+        order = {t.id: i for i, t in enumerate(tasks)}
+        rows = sorted((r for r in rows if r["task"] in order), key=lambda r: order[r["task"]])
+        settings = {"Context length (as loaded)": args.context_length or "not given",
+                    "Max tokens per reply": args.max_tokens,
+                    "Reasoning effort": args.reasoning_effort or "model default",
+                    "Attempts": args.attempts, "Temperature": args.temperature}
+        summary = summarize(f"{model} ({tag})", rows, settings)
+        (out / "summary.md").write_text(summary, encoding="utf-8")
         print("\n" + summary)
     return 0
 

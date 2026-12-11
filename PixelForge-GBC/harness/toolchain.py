@@ -20,7 +20,7 @@ def _tool_root(env: str, default: str) -> Path:
     if _CONFIG.exists():
         import json
 
-        value = json.loads(_CONFIG.read_text()).get(env)
+        value = json.loads(_CONFIG.read_text(encoding="utf-8-sig")).get(env)
         if value:
             return Path(value).expanduser()
     return Path(default).expanduser()
