@@ -1,0 +1,45 @@
+id = "scroll_bg"
+title = "Scroll the background one pixel per frame"
+language = "c"
+category = "background"
+difficulty = 1
+tags = ["scx", "vsync"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+Turn on the background layer and scroll it horizontally to the left at a steady
+1 pixel per frame (increase the SCX register by exactly 1 each frame, forever),
+synchronised to the vertical blank.
+"""
+
+[[steps]]
+op = "wait"
+frames = 10
+
+[[steps]]
+op = "snapshot"
+name = "start"
+values.scx = { register = "SCX" }
+
+[[steps]]
+op = "wait"
+frames = 60
+
+[[steps]]
+op = "check"
+kind = "delta"
+label = "SCX advanced 60 in 60 frames"
+since = "start"
+key = "scx"
+wrap8 = true
+min = 59
+max = 61
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "background enabled"
+register = "LCDC"
+mask = 0x81
+equals = 0x81

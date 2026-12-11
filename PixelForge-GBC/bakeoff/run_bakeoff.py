@@ -1,0 +1,179 @@
+"""Stage 0 bake-off: ask local models to solve the eval tasks through LM Studio.
+
+Each task gets one first attempt plus up to N-1 repair attempts, where the model sees the
+build log or failed checks. Results go to <out>/<model>/results.jsonl and a summary table.
+
+    python -m bakeoff.run_bakeoff --model qwen3.5-9b --tasks tasks
+    python -m bakeoff.run_bakeoff --model qwen3.5-9b qwen3.5-4b --context bakeoff/reference_card.md
+    python -m bakeoff.run_bakeoff --mock --tasks tasks        # pipeline self-test, no model needed
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.request
+from dataclasses import asdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from harness.evaluate import Task, evaluate_files, load_tasks, read_solution_dir  # noqa: E402
+
+SYSTEM_PROMPT = """You are an expert Game Boy Color developer. You write code for GBDK-2020 (C) \
+and RGBDS (SM83 assembly) that runs correctly on real CGB hardware, not only in emulators.
+Respect hardware limits: VRAM is only safe to access outside LCD mode 3, there are 40 sprites \
+with at most 10 per scanline, CGB has 8 background and 8 sprite palettes of 4 RGB555 colours.
+
+Answer with every requested file in full. For each file, write its file name on its own line \
+as `File: <name>`, followed by one fenced code block with the complete contents. \
+Do not omit code or use placeholders."""
+
+FILE_LINE = re.compile(r"(?:^|\n)\s*(?:#+\s*)?(?:\*\*)?(?:File|FILE|file)\s*:\s*`?([\w./-]+)`?(?:\*\*)?\s*\n+```[^\n]*\n(.*?)```", re.S)
+FENCE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
+THINK = re.compile(r"<think>.*?</think>", re.S)
+
+
+def extract_files(text: str, wanted: list[str]) -> dict[str, str]:
+    text = THINK.sub("", text)
+    files = {Path(n).name: body for n, body in FILE_LINE.findall(text)}
+    if not files:  # fall back to filenames in the fence info string, then to position
+        blocks = FENCE.findall(text)
+        for info, body in blocks:
+            for w in wanted:
+                if w in info:
+                    files[w] = body
+        if not files and len(wanted) == len(blocks):
+            files = {w: body for w, (_info, body) in zip(wanted, blocks)}
+    return {k: v for k, v in files.items() if k in wanted}
+
+
+def chat(base_url: str, model: str, messages: list[dict], temperature: float, max_tokens: int, timeout: int) -> dict:
+    payload = json.dumps({"model": model, "messages": messages, "temperature": temperature,
+                          "max_tokens": max_tokens, "stream": False}).encode()
+    req = urllib.request.Request(f"{base_url.rstrip('/')}/chat/completions", data=payload,
+                                 headers={"Content-Type": "application/json"})
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read())
+    data["_seconds"] = time.time() - t0
+    return data
+
+
+def task_prompt(task: Task, context: str) -> str:
+    parts = []
+    if context:
+        parts.append("Reference notes:\n" + context.strip())
+    parts.append(task.prompt)
+    if task.starter:
+        for name, body in task.starter.items():
+            parts.append(f"Existing file {name}:\n```\n{body}\n```")
+    parts.append("Files to write: " + ", ".join(task.files))
+    return "\n\n".join(parts)
+
+
+def run_task(task: Task, args, model: str, context: str) -> dict:
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task_prompt(task, context)}]
+    attempts = []
+    for attempt in range(1, args.attempts + 1):
+        if args.mock:
+            reply, usage, secs = "", {}, 0.0
+            files = read_solution_dir(task.reference_dir)
+        else:
+            try:
+                data = chat(args.base_url, model, messages, args.temperature, args.max_tokens, args.timeout)
+            except Exception as e:
+                attempts.append({"attempt": attempt, "error": f"request failed: {e}"})
+                break
+            reply = data["choices"][0]["message"].get("content") or ""
+            usage, secs = data.get("usage", {}), data["_seconds"]
+            files = extract_files(reply, task.files)
+        missing = [f for f in task.files if f not in files]
+        if missing:
+            feedback = f"Your answer did not contain these files in the required format: {', '.join(missing)}."
+            result = None
+        else:
+            result = evaluate_files(task, files)
+            feedback = result.feedback()
+        attempts.append({
+            "attempt": attempt, "passed": bool(result and result.passed),
+            "checks": f"{result.checks_passed}/{result.checks_total}" if result else "0/0",
+            "built": bool(result and result.built), "seconds": round(secs, 2),
+            "completion_tokens": usage.get("completion_tokens"),
+            "tok_per_s": round(usage["completion_tokens"] / secs, 1) if usage.get("completion_tokens") and secs else None,
+            "feedback": feedback, "reply": reply if args.save_replies else None,
+        })
+        if result and result.passed:
+            break
+        messages += [{"role": "assistant", "content": reply},
+                     {"role": "user", "content": "The harness reported:\n" + feedback +
+                      "\n\nFix the problem and answer again with every file in full."}]
+    first = attempts[0] if attempts else {}
+    return {
+        "task": task.id, "category": task.category, "language": task.language, "difficulty": task.difficulty,
+        "pass_first": bool(first.get("passed")), "pass_any": any(a.get("passed") for a in attempts),
+        "built_first": bool(first.get("built")), "attempts_used": len(attempts), "attempts": attempts,
+    }
+
+
+def summarize(model: str, rows: list[dict]) -> str:
+    n = len(rows)
+    tps = [a["tok_per_s"] for r in rows for a in r["attempts"] if a.get("tok_per_s")]
+    lines = [f"## {model}", "",
+             f"- Tasks: {n}",
+             f"- Built on first try: {sum(r['built_first'] for r in rows)}/{n}",
+             f"- Passed on first try (pass@1): {sum(r['pass_first'] for r in rows)}/{n}",
+             f"- Passed within repair budget: {sum(r['pass_any'] for r in rows)}/{n}",
+             f"- Median generation speed: {sorted(tps)[len(tps) // 2] if tps else 'n/a'} tok/s", "",
+             "| Task | Category | Lang | First try | Within budget | Attempts |", "| --- | --- | --- | --- | --- | --- |"]
+    for r in rows:
+        lines.append(f"| {r['task']} | {r['category']} | {r['language']} | {'pass' if r['pass_first'] else 'fail'} "
+                     f"| {'pass' if r['pass_any'] else 'fail'} | {r['attempts_used']} |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", nargs="*", default=[], help="LM Studio model identifiers, run one after another")
+    ap.add_argument("--tasks", type=Path, default=ROOT / "tasks")
+    ap.add_argument("--only", nargs="*")
+    ap.add_argument("--base-url", default="http://localhost:1234/v1")
+    ap.add_argument("--attempts", type=int, default=3, help="first try plus repairs")
+    ap.add_argument("--context", type=Path, help="reference notes prepended to each task (a stand-in for RAG)")
+    ap.add_argument("--temperature", type=float, default=0.2)
+    ap.add_argument("--max-tokens", type=int, default=6000)
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--out", type=Path, default=ROOT / "results")
+    ap.add_argument("--save-replies", action="store_true")
+    ap.add_argument("--mock", action="store_true", help="answer with reference solutions to test the pipeline")
+    args = ap.parse_args(argv)
+
+    models = ["mock-reference"] if args.mock else args.model
+    if not models:
+        ap.error("give --model or --mock")
+    context = args.context.read_text() if args.context else ""
+    tasks = load_tasks(args.tasks, args.only)
+    tag = "rag" if context else "plain"
+    for model in models:
+        out = args.out / f"{model.replace('/', '_')}__{tag}"
+        out.mkdir(parents=True, exist_ok=True)
+        rows = []
+        with (out / "results.jsonl").open("w") as f:
+            for t in tasks:
+                row = run_task(t, args, model, context)
+                rows.append(row)
+                f.write(json.dumps(row) + "\n")
+                f.flush()
+                print(f"{model:<24} {t.id:<24} first={'pass' if row['pass_first'] else 'fail'} "
+                      f"budget={'pass' if row['pass_any'] else 'fail'} attempts={row['attempts_used']}", flush=True)
+        summary = summarize(f"{model} ({tag})", rows)
+        (out / "summary.md").write_text(summary)
+        print("\n" + summary)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

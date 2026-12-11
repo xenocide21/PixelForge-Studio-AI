@@ -1,0 +1,43 @@
+id = "sound_square_ch1"
+title = "Play a sustained square-wave tone"
+language = "c"
+category = "audio"
+difficulty = 2
+tags = ["apu", "pulse-channel", "registers"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+At startup, turn on the audio hardware and play a continuous tone on pulse channel 1
+(the channel with frequency sweep), routed to both the left and right outputs at full
+master volume. Use 50% duty, no sweep, a constant volume of 15 with no envelope, and no
+length timer, so the note keeps playing forever. Then idle.
+"""
+
+[[steps]]
+op = "wait"
+frames = 60
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "APU on and channel 1 still playing after 1 s"
+register = "NR52"
+mask = 0x81
+equals = 0x81
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "channel 1 routed left and right"
+register = "NR51"
+mask = 0x11
+equals = 0x11
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "50% duty"
+register = "NR11"
+mask = 0xC0
+equals = 0x80

@@ -1,0 +1,60 @@
+id = "sprite_flip"
+title = "Face the sprite in the direction of travel"
+language = "c"
+category = "sprites"
+difficulty = 2
+tags = ["oam-attributes", "flip", "input"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+- Show hardware sprite 0 (any non-blank tile in slot 0) with its top-left corner at screen
+  (80, 64), facing right (not flipped).
+- Keep its screen x position in a global `uint8_t player_x`.
+- Holding LEFT moves it left 1 pixel per frame and flips it horizontally using the OAM
+  attribute flag. Holding RIGHT moves it right 1 pixel per frame and clears the flip.
+- When no direction is held the sprite keeps its last facing.
+"""
+
+[[steps]]
+op = "wait"
+frames = 20
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "starts at (80, 64) facing right"
+index = 0
+x = 80
+y = 64
+x_flip = false
+
+[[steps]]
+op = "press"
+button = "left"
+frames = 10
+after = 5
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "moved left 10 px and flipped"
+index = 0
+x = 70
+tol = 1
+x_flip = true
+
+[[steps]]
+op = "press"
+button = "right"
+frames = 4
+after = 5
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "facing right again after RIGHT"
+index = 0
+x = 74
+tol = 1
+x_flip = false

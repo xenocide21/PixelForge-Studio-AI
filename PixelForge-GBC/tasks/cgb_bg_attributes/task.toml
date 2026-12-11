@@ -1,0 +1,53 @@
+id = "cgb_bg_attributes"
+title = "Colour screen halves with CGB attribute maps"
+language = "c"
+category = "palettes"
+difficulty = 2
+tags = ["cgb-attributes", "vram-bank-1", "palettes"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+- Load one solid background tile into tile slot 0 (every pixel colour 3) and fill the
+  visible 20x18 background map with it.
+- Set CGB background palette 1, colour 3 to red RGB(31, 0, 0) and palette 2, colour 3
+  to green RGB(0, 31, 0).
+- Using the CGB background attribute map (VRAM bank 1), make the left 10 tile columns
+  use palette 1 and the right 10 columns use palette 2.
+- Leave VRAM bank 0 selected when you are done.
+"""
+
+[[steps]]
+op = "wait"
+frames = 30
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "left half is red"
+box = [0, 0, 80, 144]
+rgb555 = [31, 0, 0]
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "right half is green"
+box = [80, 0, 160, 144]
+rgb555 = [0, 31, 0]
+
+[[steps]]
+op = "check"
+kind = "bg_map"
+label = "attribute at (12,5) selects palette 2"
+x = 12
+y = 5
+tile = 0
+palette = 2
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "VRAM bank 0 left selected"
+register = "VBK"
+mask = 1
+equals = 0

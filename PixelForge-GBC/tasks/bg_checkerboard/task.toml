@@ -1,0 +1,66 @@
+id = "bg_checkerboard"
+title = "Fill the background with a tile checkerboard"
+language = "c"
+category = "background"
+difficulty = 1
+tags = ["tiles", "tilemap", "2bpp"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+- Background tile 0 is blank (every pixel colour 0).
+- Background tile 1 is solid (every pixel colour 1).
+- Set CGB background palette 0 so colour 0 is white RGB(31, 31, 31) and colour 1 is black RGB(0, 0, 0).
+- Fill the visible 20x18 tile area of the background map with a checkerboard:
+  the tile at map position (x, y) is tile 1 when x + y is odd, otherwise tile 0.
+- Keep the scroll at (0, 0).
+"""
+
+[[steps]]
+op = "wait"
+frames = 30
+
+[[steps]]
+op = "check"
+kind = "bg_map"
+label = "map (0,0) is tile 0"
+x = 0
+y = 0
+tile = 0
+
+[[steps]]
+op = "check"
+kind = "bg_map"
+label = "map (1,0) is tile 1"
+x = 1
+y = 0
+tile = 1
+
+[[steps]]
+op = "check"
+kind = "bg_map"
+label = "map (19,17) is tile 0"
+x = 19
+y = 17
+tile = 0
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "tile (0,0) renders white"
+box = [0, 0, 8, 8]
+rgb555 = [31, 31, 31]
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "tile (1,0) renders black"
+box = [8, 0, 16, 8]
+rgb555 = [0, 0, 0]
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "tile (19,16) renders black"
+box = [152, 128, 160, 136]
+rgb555 = [0, 0, 0]

@@ -1,0 +1,45 @@
+id = "rom_bank_data"
+title = "Read level data from a switchable ROM bank"
+language = "c"
+category = "banking"
+difficulty = 3
+tags = ["mbc5", "rom-banking", "bankref"]
+files = ["main.c", "level_data.c"]
+build_flags = ["-Wm-yc", "-Wl-yt0x19", "-Wl-yo4"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in two files, main.c and level_data.c.
+The harness builds every .c file with: lcc -Wm-yc -Wl-yt0x19 -Wl-yo4 (MBC5, 4 ROM banks).
+
+- level_data.c must place a const array `level_data` of the 4 bytes 0xDE, 0xAD, 0xBE, 0xEF
+  into ROM bank 2 (not bank 0 or 1).
+- main.c defines a global `uint8_t result[4]`. At startup it switches to the bank holding
+  level_data, copies the 4 bytes into result, restores the previously active bank, then
+  turns on the display and idles.
+"""
+
+[[steps]]
+op = "check"
+kind = "header"
+label = "MBC5 cartridge with at least 64 KiB ROM"
+cgb = "compatible"
+cart_types = [0x19, 0x1A, 0x1B]
+min_rom_kb = 64
+
+[[steps]]
+op = "wait"
+frames = 10
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "result holds DE AD BE EF"
+symbol = "result"
+size = 4
+equals = 0xEFBEADDE
+
+[[steps]]
+op = "check"
+kind = "rom_bytes"
+label = "data lives in ROM bank 2"
+bank = 2
+bytes = [0xDE, 0xAD, 0xBE, 0xEF]

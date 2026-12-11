@@ -1,0 +1,51 @@
+id = "asm_hello_palette"
+title = "Set a CGB palette colour in assembly"
+language = "asm"
+category = "palettes"
+difficulty = 2
+tags = ["rgbds", "palette-ram", "lcd-off"]
+files = ["main.asm"]
+prompt = """
+Write an RGBDS assembly program for the Game Boy Color in a single file, main.asm.
+The harness assembles every .asm file, links them, and runs `rgbfix -v -C -p 0xFF`.
+A CC0 copy of gbdev's hardware.inc (version 6) is available via INCLUDE "hardware.inc".
+
+- Provide the cartridge entry point at $0100 and leave room for the header up to $0150.
+- Turn the LCD off safely (only during V-blank), then set CGB background palette 0,
+  colour 0 to pure green RGB(0, 31, 0) through the palette index/data registers.
+- Store the byte $42 in a WRAM variable exported with the label `wResult`.
+- Turn the LCD back on with the background enabled, then idle forever.
+"""
+
+[[steps]]
+op = "check"
+kind = "header"
+label = "ROM header marks CGB support"
+cgb = "only"
+
+[[steps]]
+op = "wait"
+frames = 20
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "screen is green"
+box = [0, 0, 160, 144]
+rgb555 = [0, 31, 0]
+fraction = 0.9
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "wResult = $42"
+symbol = "wResult"
+equals = 0x42
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "LCD and background on"
+register = "LCDC"
+mask = 0x81
+equals = 0x81

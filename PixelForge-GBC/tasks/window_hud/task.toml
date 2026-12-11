@@ -1,0 +1,57 @@
+id = "window_hud"
+title = "Show a one-row HUD with the window layer"
+language = "c"
+category = "background"
+difficulty = 2
+tags = ["window", "wx-wy", "lcdc"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+- Set CGB background palette 0 so colour 0 is blue RGB(0, 0, 31) and colour 3 is yellow RGB(31, 31, 0).
+- Make background tile 0 blank (colour 0) and fill the whole 32x32 background map with it,
+  so nothing left in VRAM by the boot ROM shows through.
+- Load a solid tile (every pixel colour 3) into tile slot 1.
+- Use the window layer as a status bar covering exactly the bottom 8 pixel rows of the
+  screen and the full width, filled with tile 1.
+"""
+
+[[steps]]
+op = "wait"
+frames = 30
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "playfield above the HUD is blue"
+box = [0, 0, 160, 136]
+rgb555 = [0, 0, 31]
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "bottom 8 rows are yellow"
+box = [0, 136, 160, 144]
+rgb555 = [31, 31, 0]
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "window enabled in LCDC"
+register = "LCDC"
+mask = 0x20
+equals = 0x20
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "WY = 136"
+register = "WY"
+equals = 136
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "WX = 7"
+register = "WX"
+equals = 7

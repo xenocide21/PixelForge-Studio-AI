@@ -1,0 +1,44 @@
+id = "vbl_isr_counter"
+title = "Count frames from the V-blank interrupt"
+language = "c"
+category = "interrupts"
+difficulty = 2
+tags = ["interrupts", "vblank", "volatile"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+Keep a global 16-bit counter `vbl_count` that is incremented exactly once per frame by a
+V-blank interrupt handler (not by the main loop). Enable the V-blank interrupt and the
+display. The main loop should do nothing but spin, without calling vsync() or wait_vbl_done().
+"""
+
+[[steps]]
+op = "wait"
+frames = 10
+
+[[steps]]
+op = "snapshot"
+name = "start"
+values.n = { symbol = "vbl_count", size = 2 }
+
+[[steps]]
+op = "wait"
+frames = 120
+
+[[steps]]
+op = "check"
+kind = "delta"
+label = "120 frames give 120 interrupts"
+since = "start"
+key = "n"
+min = 119
+max = 121
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "V-blank interrupt enabled in IE"
+register = "IE"
+mask = 1
+equals = 1

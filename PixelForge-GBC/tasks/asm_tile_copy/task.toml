@@ -1,0 +1,36 @@
+id = "asm_tile_copy"
+title = "Copy a tile into VRAM safely in assembly"
+language = "asm"
+category = "vram"
+difficulty = 2
+tags = ["rgbds", "vram-access", "memcpy"]
+files = ["main.asm"]
+prompt = """
+Write an RGBDS assembly program for the Game Boy Color in a single file, main.asm.
+The harness assembles every .asm file, links them, and runs `rgbfix -v -C -p 0xFF`.
+A CC0 copy of gbdev's hardware.inc (version 6) is available via INCLUDE "hardware.inc".
+
+Copy one 16-byte tile from ROM into tile slot 1 of VRAM bank 0 ($8010-$801F). Every pixel
+of the tile is colour 1 in 2bpp format. Only write to VRAM when it is safe to do so on real
+hardware. Afterwards turn the LCD on with the background enabled and idle forever.
+"""
+
+[[steps]]
+op = "wait"
+frames = 20
+
+[[steps]]
+op = "check"
+kind = "tile_bytes"
+label = "tile 1 holds the colour-1 tile"
+bank = 0
+index = 1
+bytes = [255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0]
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "LCD and background on"
+register = "LCDC"
+mask = 0x81
+equals = 0x81

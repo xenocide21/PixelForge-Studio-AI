@@ -1,0 +1,61 @@
+id = "metasprite_8x16"
+title = "Build a 16x16 character from two 8x16 sprites"
+language = "c"
+category = "sprites"
+difficulty = 2
+tags = ["8x16-sprites", "metasprite", "oam"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+- Switch the hardware to 8x16 sprite mode.
+- Load 4 solid tiles (every pixel colour 3) into sprite tile slots 0-3.
+- Set CGB sprite palette 0, colour 3 to magenta RGB(31, 0, 31).
+- Draw one 16x16 character from exactly two hardware sprites: sprite 0 is the left half
+  and sprite 1 the right half. The character's top-left corner is at screen (40, 40).
+- Use tile 0 for sprite 0 and tile 2 for sprite 1, as 8x16 mode requires.
+"""
+
+[[steps]]
+op = "wait"
+frames = 30
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "8x16 sprite mode enabled"
+register = "LCDC"
+mask = 0x06
+equals = 0x06
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "left half at (40, 40)"
+index = 0
+x = 40
+y = 40
+tile = 0
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "right half at (48, 40)"
+index = 1
+x = 48
+y = 40
+tile = 2
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "16x16 area is magenta"
+box = [40, 40, 56, 56]
+rgb555 = [31, 0, 31]
+
+[[steps]]
+op = "check"
+kind = "sprites_visible"
+label = "exactly two sprites used"
+min = 2
+max = 2

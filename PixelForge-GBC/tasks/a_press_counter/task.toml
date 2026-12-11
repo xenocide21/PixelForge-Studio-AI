@@ -1,0 +1,45 @@
+id = "a_press_counter"
+title = "Count button presses, not frames held"
+language = "c"
+category = "input"
+difficulty = 1
+tags = ["joypad", "edge-detection"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+Keep a global `uint8_t press_count` that starts at 0 and increases by exactly 1 each time
+the A button is pressed. Holding A down for many frames counts as one press. Poll the
+joypad once per frame, synchronised to the vertical blank.
+"""
+
+[[steps]]
+op = "wait"
+frames = 10
+
+[[steps]]
+op = "tap"
+button = "a"
+times = 3
+hold = 10
+gap = 6
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "three taps count as 3"
+symbol = "press_count"
+equals = 3
+
+[[steps]]
+op = "press"
+button = "a"
+frames = 45
+after = 5
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "a long hold counts once"
+symbol = "press_count"
+equals = 4

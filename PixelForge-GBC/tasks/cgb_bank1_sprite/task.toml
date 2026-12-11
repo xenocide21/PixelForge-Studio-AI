@@ -1,0 +1,57 @@
+id = "cgb_bank1_sprite"
+title = "Draw a sprite from VRAM bank 1 with palette 7"
+language = "c"
+category = "sprites"
+difficulty = 3
+tags = ["counterfactual", "vram-bank-1", "obj-palettes"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+Constraint: VRAM bank 0 sprite tiles and sprite palettes 0-6 are reserved by other code,
+so you must not use them.
+
+- Load a solid tile (every pixel colour 3) into sprite tile slot 5 of VRAM bank 1.
+- Set CGB sprite palette 7, colour 3 to cyan RGB(0, 31, 31).
+- Show hardware sprite 0 using tile 5 from VRAM bank 1 and sprite palette 7, with its
+  top-left corner at screen (120, 20).
+- Leave VRAM bank 0 selected when you are done.
+"""
+
+[[steps]]
+op = "wait"
+frames = 30
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "sprite 0 uses bank 1, palette 7, tile 5"
+index = 0
+x = 120
+y = 20
+tile = 5
+cgb_bank = 1
+cgb_palette = 7
+
+[[steps]]
+op = "check"
+kind = "region"
+label = "sprite renders cyan"
+box = [120, 20, 128, 28]
+rgb555 = [0, 31, 31]
+
+[[steps]]
+op = "check"
+kind = "tile_bytes"
+label = "solid tile loaded into bank 1 slot 5"
+bank = 1
+index = 5
+bytes = [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+
+[[steps]]
+op = "check"
+kind = "value"
+label = "VRAM bank 0 left selected"
+register = "VBK"
+mask = 1
+equals = 0

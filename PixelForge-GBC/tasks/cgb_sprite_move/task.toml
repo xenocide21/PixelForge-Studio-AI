@@ -1,0 +1,84 @@
+id = "cgb_sprite_move"
+title = "Move a sprite with the D-pad"
+language = "c"
+category = "sprites"
+difficulty = 1
+tags = ["oam", "cgb-palettes", "input"]
+files = ["main.c"]
+prompt = """
+Write a GBDK-2020 program for the Game Boy Color in a single file, main.c.
+
+- Set CGB background palette 0, colour 0 to pure blue: RGB(0, 0, 31).
+- Load one 8x8 sprite tile into tile slot 0 where every pixel uses colour 3.
+- Set CGB sprite palette 0, colour 3 to pure red: RGB(31, 0, 0).
+- Show hardware sprite 0 using tile 0 and sprite palette 0, with its top-left
+  corner at screen position x = 80, y = 72.
+- Keep the sprite's screen x position in a global variable `uint8_t player_x`.
+- While RIGHT is held, move the sprite right by exactly 1 pixel per frame.
+- Synchronise the main loop to the vertical blank once per frame.
+"""
+
+[[steps]]
+op = "check"
+kind = "header"
+label = "ROM header marks CGB support"
+cgb = "compatible"
+
+[[steps]]
+op = "wait"
+frames = 30
+
+[[steps]]
+op = "check"
+kind = "pixel"
+label = "background colour 0 is blue"
+x = 4
+y = 4
+rgb555 = [0, 0, 31]
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "sprite 0 at (80, 72) with tile 0"
+index = 0
+x = 80
+y = 72
+tile = 0
+on_screen = true
+
+[[steps]]
+op = "check"
+kind = "pixel"
+label = "sprite pixels are red"
+x = 83
+y = 75
+rgb555 = [31, 0, 0]
+
+[[steps]]
+op = "snapshot"
+name = "before_right"
+values.x = { symbol = "player_x" }
+
+[[steps]]
+op = "press"
+button = "right"
+frames = 20
+after = 2
+
+[[steps]]
+op = "check"
+kind = "delta"
+label = "player_x advanced about 1 px per frame held"
+since = "before_right"
+key = "x"
+min = 19
+max = 21
+
+[[steps]]
+op = "check"
+kind = "sprite"
+label = "sprite follows player_x"
+index = 0
+x = 100
+y = 72
+tol = 1
