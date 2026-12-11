@@ -40,11 +40,11 @@ class Task:
 
 
 def load_task(path: Path) -> Task:
-    data = tomllib.loads((path / "task.toml").read_text())
+    data = tomllib.loads((path / "task.toml").read_text(encoding="utf-8"))
     starter = {}
     starter_dir = path / "starter"
     if starter_dir.is_dir():
-        starter = {p.name: p.read_text() for p in sorted(starter_dir.iterdir()) if p.is_file()}
+        starter = {p.name: p.read_text(encoding="utf-8") for p in sorted(starter_dir.iterdir()) if p.is_file()}
     return Task(
         id=data["id"], path=path, title=data["title"], language=data["language"],
         category=data["category"], difficulty=int(data.get("difficulty", 1)),
@@ -89,7 +89,7 @@ def evaluate_files(task: Task, files: dict[str, str], keep_dir: Path | None = No
     work = Path(tempfile.mkdtemp(prefix=f"pf_{task.id}_"))
     try:
         for name, text in {**task.starter, **files}.items():
-            (work / Path(name).name).write_text(text)
+            (work / Path(name).name).write_text(text, encoding="utf-8")
         b = build(work, task.language, task.build_flags)
         if not b.ok:
             return EvalResult(task.id, False, False, False, 0, len([s for s in task.steps if s["op"] == "check"]), b.log)
@@ -105,7 +105,7 @@ def evaluate_files(task: Task, files: dict[str, str], keep_dir: Path | None = No
 
 
 def read_solution_dir(d: Path) -> dict[str, str]:
-    return {p.name: p.read_text() for p in sorted(d.iterdir()) if p.is_file()}
+    return {p.name: p.read_text(encoding="utf-8") for p in sorted(d.iterdir()) if p.is_file()}
 
 
 def main(argv: list[str] | None = None) -> int:

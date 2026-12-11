@@ -36,12 +36,19 @@ solutions. Expect `14/14 tasks passed`.
    server (default `http://localhost:1234`). Turn on just-in-time model loading so each model
    loads when it is first requested.
 2. Find each model's identifier with `lms ls` or in the server tab.
-3. Run each model twice, without and with the reference card:
+3. Load each model at 16K context (`lms load <id> --gpu max --context-length 16384`) and run it
+   without and with the reference card:
 
 ```powershell
-.\.venv\Scripts\python -m bakeoff.run_bakeoff --model <id-1> <id-2>
-.\.venv\Scripts\python -m bakeoff.run_bakeoff --model <id-1> <id-2> --context bakeoff\reference_card.md
+.\.venv\Scripts\python -m bakeoff.run_bakeoff --model <id> --context-length 16384 --resume
+.\.venv\Scripts\python -m bakeoff.run_bakeoff --model <id> --context-length 16384 --resume --context bakeoff\reference_card.md
 ```
+
+Add `--reasoning-effort none` to turn Qwen3.5's thinking off. `--resume` skips tasks already
+recorded, so an interrupted run (or a forced Windows restart) can be restarted safely.
+Each failed attempt is tagged `format`, `build`, `checks`, `truncated` or `harness`.
+
+The first baseline is in [docs/stage0-baseline-2026-12-11.md](docs/stage0-baseline-2026-12-11.md).
 
 Results land in `results/<model>__plain/` and `results/<model>__rag/`: `results.jsonl` holds
 every attempt with the harness feedback, `summary.md` the headline numbers (built on first
