@@ -48,6 +48,18 @@ Add `--reasoning-effort none` to turn Qwen3.5's thinking off. `--resume` skips t
 recorded, so an interrupted run (or a forced Windows restart) can be restarted safely.
 Each failed attempt is tagged `format`, `build`, `checks`, `truncated` or `harness`.
 
+### Stage 1 aids
+
+These flags test how much the model improves without training:
+
+| Flag | What it does |
+| --- | --- |
+| `--template` | Gives the model `templates/c/main.c` or `templates/asm/main.asm`, starters that already build |
+| `--retrieve K` | Adds K relevant declarations pulled from the installed GBDK headers or `hardware.inc` (`harness/knowledge.py`) |
+| `--hints` | After a failed build, adds hints with real names (for example `SHOW_BG` -> `SHOW_BKG`, `<gbdk/gb.h>` -> `<gb/gb.h>`) |
+| `--autofix` | Corrects known header and type slips before building, and records each change (`harness/autofix.py`) |
+| `--stage1` | All four at once, with `--retrieve 30` |
+
 The first baseline is in [docs/stage0-baseline-2026-12-11.md](docs/stage0-baseline-2026-12-11.md).
 
 Results land in `results/<model>__plain/` and `results/<model>__rag/`: `results.jsonl` holds
